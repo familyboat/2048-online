@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>2048 Online · 大厅</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <style>
+    .lobby-container { max-width: 900px; margin: 0 auto; }
+    .toolbar {
+      display: flex; align-items: center; gap: 12px;
+      padding: 16px 24px 0;
+    }
+    .empty-tip {
+      text-align: center; color: #bbb;
+      padding: 60px 0; font-size: 15px;
+    }
+    #nickname-modal {
+      display: none; position: fixed; inset: 0;
+      background: rgba(0,0,0,.35); z-index: 100;
+      align-items: center; justify-content: center;
+    }
+    #nickname-modal.open { display: flex; }
+    .modal-box {
+      background: #fff; border-radius: 10px;
+      padding: 28px 32px; min-width: 300px;
+      display: flex; flex-direction: column; gap: 14px;
+    }
+    .modal-box h2 { font-size: 18px; }
+    .modal-box input {
+      padding: 9px 12px; border: 2px solid var(--grid-bg);
+      border-radius: var(--radius); font-size: 15px; outline: none;
+    }
+    .modal-box input:focus { border-color: var(--accent); }
+    .modal-actions { display: flex; gap: 10px; justify-content: flex-end; }
+  </style>
+</head>
+<body>
+
+<template id="empty-tip">
+  <p class="empty-tip">暂无进行中的游戏</p>
+</template>
+
+<header class="page-header">
+  <h1>🎮 2048 Online</h1>
+  <div class="nickname-wrap">
+    你好，<span id="hd-name"></span>
+    <button class="btn sm" id="btn-rename">改名</button>
+  </div>
+</header>
+
+<div class="lobby-container">
+  <div class="toolbar">
+    <button class="btn" id="btn-create">＋ 新建游戏</button>
+    <button class="btn sm" id="btn-refresh" style="background:var(--grid-bg)">刷新列表</button>
+    <span style="margin-left:auto;font-size:13px;color:#aaa" id="room-count"></span>
+  </div>
+
+  <div id="room-list" class="room-list">
+  </div>
+</div>
+
+<!-- 改名弹窗 -->
+<div id="nickname-modal">
+  <div class="modal-box">
+    <h2>修改昵称</h2>
+    <input id="nickname-input" type="text" maxlength="20" placeholder="输入新昵称">
+    <div class="modal-actions">
+      <button class="btn sm" style="background:var(--grid-bg)" id="btn-cancel-rename">取消</button>
+      <button class="btn sm" id="btn-confirm-rename">确认</button>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+import { getIdentity, setNickname, GameSocket } from '/js/common.js';
+
+const identity = getIdentity();
+document.getElementById('hd-name').textContent = identity.nickname;
+
+let socket;
+
+// ─── WebSocket ────────────────────────────────────────────────────────────
+socket = new GameSocket({
+  onOpen() {
+    socket.send({ type: 'get_rooms' });
+  },
+  on_room_list(msg) {
+    renderRooms(msg.rooms);
+  },
+  on_room_created(msg) {
+    // 跳转到游戏页
+    location.href = `/room/${msg.roomId}`;
+  },
+});
+
+// ─── 创建游戏 ─────────────────────────────────────────────────────────────
+document.getElementById('btn-create').addEventListener('click', () => {
+  socket.send({ type: 'create_room' });
+});
+
+// ─── 刷新 ─────────────────────────────────────────────────────────────────
+document.getElementById('btn-refresh').addEventListener('click', () => {
+  socket.send({ type: 'get_rooms' });
+});
+
+// ─── 改名 ─────────────────────────────────────────────────────────────────
+const modal = document.getElementById('nickname-modal');
+document.getElementById('btn-rename').addEventListener('click', () => {
+  document.getElementById('nickname-input').value = getIdentity().nickname;
+  modal.classList.add('open');
+  document.getElementById('nickname-input').focus();
+});
+document.getElementById('btn-cancel-rename').addEventListener('click', () => modal.classList.remove('open'));
+document.getElementById('btn-confirm-rename').addEventListener('click', confirmRename);
+document.getElementById('nickname-input').addEventListener('keydown', e => { if(e.key==='Enter') confirmRename(); });
+
+function confirmRename() {
+  const name = document.getElementById('nickname-input').value.trim();
+  if (!name) return;
+  setNickname(name);
+  socket.updateNickname(name);
+  document.getElementById('hd-name').textContent = name;
+  modal.classList.remove('open');
+}
+
+// ─── 渲染房间列表 ─────────────────────────────────────────────────────────
+function renderRooms(rooms) {
+  const list  = document.getElementById('room-list');
+  const count = document.getElementById('room-count');
+  const tip   = document.getElementById('empty-tip');
+
+  count.textContent = `${rooms.length} 个游戏进行中`;
+
+  if (rooms.length === 0) {
+    list.innerHTML = '';
+    list.appendChild(document.importNode(tip.content, true));
+    return;
+  }
+
+  list.innerHTML = rooms.map(r => `
+    <div class="room-card" data-id="${r.id}">
+      <div class="player-name">${esc(r.playerName)}</div>
+      <div class="room-score">${r.score.toLocaleString()}</div>
+      <div class="room-meta">步数 ${r.moveCount} · 观众 ${r.spectators}</div>
+      <button class="btn sm" onclick="location.href='/room/${r.id}'">👁 观战</button>
+    </div>
+  `).join('');
+}
+
+function esc(s) {
+  return s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+</script>
+</body>
+</html>

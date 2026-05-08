@@ -1,0 +1,11 @@
+[workspace]
+authors = ["familyboat <2015301110129@whu.edu.cn>"]
+channels = ["conda-forge"]
+name = "2048"
+platforms = ["linux-64"]
+version = "0.1.0"
+
+[tasks]
+
+[dependencies]
+nodejs = ">=25.8.2,<25.9"

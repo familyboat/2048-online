@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>2048 · 游戏</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <style>
+    body { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+
+    .room-layout {
+      flex: 1; overflow: hidden;
+      display: grid;
+      grid-template-columns: 1fr 280px;
+      gap: 0;
+    }
+    @media (max-width: 680px) {
+      .room-layout { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+    }
+
+    /* 左侧：棋盘区 */
+    .game-col {
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      padding: 16px; overflow: hidden;
+      position: relative;
+    }
+
+    /* 右侧：聊天区 */
+    .side-col {
+      display: flex; flex-direction: column;
+      border-left: 2px solid var(--grid-bg);
+      overflow: hidden;
+    }
+    .side-header {
+      padding: 10px 14px;
+      background: var(--grid-bg); color: var(--text-dark);
+      font-size: 13px; font-weight: 700;
+    }
+    .side-col .chat-panel {
+      flex: 1; border: none; border-radius: 0;
+      height: auto;
+    }
+
+    /* 观众标签 */
+    .spectator-tag {
+      position: absolute; top: 10px; right: 10px;
+      background: var(--grid-bg); color: var(--text-dark);
+      font-size: 11px; padding: 3px 10px;
+      border-radius: 20px; font-weight: 700;
+    }
+
+    /* 键盘提示 */
+    .key-hint {
+      font-size: 11px; color: #bbb; margin-top: 6px;
+    }
+
+    /* 触屏方向按钮 */
+    .dpad {
+      display: grid;
+      grid-template-areas: ". up ." "left . right" ". down .";
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 6px; width: 160px; margin-top: 12px;
+    }
+    .dpad button {
+      aspect-ratio: 1;
+      border: none; border-radius: var(--radius);
+      background: var(--grid-bg); color: var(--text-dark);
+      font-size: 20px; font-weight: 700;
+    }
+    .dpad button:active { opacity: .7; }
+    .dpad .d-up    { grid-area: up; }
+    .dpad .d-left  { grid-area: left; }
+    .dpad .d-right { grid-area: right; }
+    .dpad .d-down  { grid-area: down; }
+  </style>
+</head>
+<body>
+
+<header class="page-header">
+  <a href="/" class="btn sm" style="background:var(--grid-bg)">← 大厅</a>
+  <h1 id="hd-title">2048</h1>
+  <div class="nickname-wrap">
+    <span id="hd-name"></span>
+  </div>
+</header>
+
+<div class="room-layout">
+  <!-- 棋盘 -->
+  <div class="game-col">
+    <div class="score-bar">
+      <div class="score-box">
+        <label>分数</label>
+        <span id="score">0</span>
+      </div>
+      <div class="score-box">
+        <label>步数</label>
+        <span id="moves">0</span>
+      </div>
+    </div>
+
+    <div style="position:relative;margin-top:12px;">
+      <div class="grid" id="grid"></div>
+      <div class="overlay" id="overlay" style="display:none;">
+        <h2 id="overlay-title"></h2>
+        <p  id="overlay-sub"></p>
+        <a href="/" class="btn">回到大厅</a>
+        <a id="replay-link" class="btn sm" style="background:var(--grid-bg)">查看复盘</a>
+      </div>
+    </div>
+
+    <div id="spectator-tag" class="spectator-tag" style="display:none">👁 观战中</div>
+    <p class="key-hint" id="key-hint" style="display:none">← → ↑ ↓ 移动</p>
+
+    <!-- 触屏方向键，仅玩家可见 -->
+    <div class="dpad" id="dpad" style="display:none">
+      <button class="d-up"    data-dir="up">↑</button>
+      <button class="d-left"  data-dir="left">←</button>
+      <button class="d-right" data-dir="right">→</button>
+      <button class="d-down"  data-dir="down">↓</button>
+    </div>
+  </div>
+
+  <!-- 聊天侧栏 -->
+  <div class="side-col">
+    <div class="side-header">
+      💬 聊天 &nbsp;|&nbsp; <span id="spec-count">0</span> 人观战
+    </div>
+    <div class="chat-panel">
+      <div class="chat-messages" id="chat-messages"></div>
+      <div class="chat-input-row">
+        <input id="chat-input" type="text" maxlength="200" placeholder="说点什么…">
+        <button class="btn sm" id="btn-send">发送</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+import { getIdentity, GameSocket } from '/js/common.js';
+
+const identity = getIdentity();
+document.getElementById('hd-name').textContent = identity.nickname;
+
+const roomId = location.pathname.split('/').pop();
+let myRole   = 'spectator';
+let status   = 'playing';
+
+// ─── WebSocket ────────────────────────────────────────────────────────────
+const socket = new GameSocket({
+  onOpen() {
+    socket.send({ type: 'join_room', roomId, ...identity });
+  },
+  on_state(msg) {
+    renderBoard(msg.board);
+    document.getElementById('score').textContent = msg.score.toLocaleString();
+    document.getElementById('moves').textContent = msg.moveCount;
+    status = msg.status;
+    if (msg.role) setRole(msg.role);
+    if (msg.status !== 'playing') showOverlay(msg.status, msg.score);
+  },
+  on_chat(msg) {
+    appendChat(msg);
+  },
+  on_chat_history(msg) {
+    msg.messages.forEach(m => appendChat(m, true));
+    scrollChat();
+  },
+  on_spectators(msg) {
+    document.getElementById('spec-count').textContent = msg.count;
+  },
+});
+
+// ─── 角色设置 ─────────────────────────────────────────────────────────────
+function setRole(role) {
+  myRole = role;
+  const isPlayer = role === 'player';
+  document.getElementById('spectator-tag').style.display = isPlayer ? 'none' : '';
+  document.getElementById('key-hint').style.display      = isPlayer ? '' : 'none';
+  document.getElementById('dpad').style.display          = isPlayer ? '' : 'none';
+  document.getElementById('hd-title').textContent = isPlayer ? '2048 · 我的游戏' : '2048 · 观战';
+  document.title = isPlayer ? '2048 · 游戏' : '2048 · 观战';
+}
+
+// ─── 棋盘渲染 ─────────────────────────────────────────────────────────────
+function renderBoard(board) {
+  const grid = document.getElementById('grid');
+  grid.innerHTML = board.flat().map(v => {
+    const attr = v > 2048 ? 'data-super' : `data-v="${v}"`;
+    return `<div class="tile" ${attr}>${v || ''}</div>`;
+  }).join('');
+}
+
+// ─── 游戏结束遮罩 ─────────────────────────────────────────────────────────
+function showOverlay(st, score) {
+  const overlay = document.getElementById('overlay');
+  document.getElementById('overlay-title').textContent = st === 'won' ? '🎉 达成 2048！' : '游戏结束';
+  document.getElementById('overlay-sub').textContent   = `最终分数：${score.toLocaleString()}`;
+  document.getElementById('replay-link').href = `/replay/${roomId}`;
+  overlay.style.display = 'flex';
+}
+
+// ─── 键盘控制 ─────────────────────────────────────────────────────────────
+const KEY_DIR = { ArrowLeft:'left', ArrowRight:'right', ArrowUp:'up', ArrowDown:'down' };
+document.addEventListener('keydown', e => {
+  if (myRole !== 'player' || status !== 'playing') return;
+  const dir = KEY_DIR[e.key];
+  if (!dir) return;
+  e.preventDefault();
+  socket.send({ type: 'move', dir });
+});
+
+// 触屏方向键
+document.getElementById('dpad').addEventListener('click', e => {
+  const btn = e.target.closest('[data-dir]');
+  if (!btn || myRole !== 'player' || status !== 'playing') return;
+  socket.send({ type: 'move', dir: btn.dataset.dir });
+});
+
+// 触屏滑动
+let touchStart = null;
+document.getElementById('grid').addEventListener('touchstart', e => {
+  touchStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+}, { passive: true });
+document.getElementById('grid').addEventListener('touchend', e => {
+  if (!touchStart || myRole !== 'player' || status !== 'playing') return;
+  const dx = e.changedTouches[0].clientX - touchStart.x;
+  const dy = e.changedTouches[0].clientY - touchStart.y;
+  touchStart = null;
+  if (Math.abs(dx) < 20 && Math.abs(dy) < 20) return;
+  let dir;
+  if (Math.abs(dx) > Math.abs(dy)) dir = dx > 0 ? 'right' : 'left';
+  else                              dir = dy > 0 ? 'down'  : 'up';
+  socket.send({ type: 'move', dir });
+}, { passive: true });
+
+// ─── 聊天 ─────────────────────────────────────────────────────────────────
+function appendChat(msg, prepend = false) {
+  const box = document.getElementById('chat-messages');
+  const div = document.createElement('div');
+  div.className = `chat-msg ${msg.role}`;
+  div.innerHTML = `<span class="who">${esc(msg.nickname)}</span>${esc(msg.text)}`;
+  if (prepend) box.prepend(div);  // history 追加到头部前实际已 reversed
+  else         box.appendChild(div);
+}
+function scrollChat() {
+  const box = document.getElementById('chat-messages');
+  box.scrollTop = box.scrollHeight;
+}
+
+const chatInput = document.getElementById('chat-input');
+document.getElementById('btn-send').addEventListener('click', sendChat);
+chatInput.addEventListener('keydown', e => { if (e.key === 'Enter') sendChat(); });
+
+function sendChat() {
+  const text = chatInput.value.trim();
+  if (!text || !roomId) return;
+  socket.send({ type: 'chat', text });
+  chatInput.value = '';
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c =>
+    ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+</script>
+</body>
+</html>
