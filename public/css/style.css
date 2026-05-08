@@ -144,10 +144,6 @@ button {
   font-weight: 700;
 }
 
-#grid-wrap {
-  flex: 0 1 100%;
-  aspect-ratio: 1;
-}
 .grid {
   background: var(--grid-bg);
   border-radius: var(--radius);
