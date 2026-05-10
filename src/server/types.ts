@@ -62,6 +62,7 @@ export interface RoomRow {
   id: string;
   status: RoomStatus;
   score: number;
+  init_board: string; // JSON
   board: string; // JSON
   player_id: string;
   player_name: string;
@@ -75,6 +76,7 @@ export interface MoveRow {
   direction: Direction;
   board_after: string; // JSON 本次有效移动结束后的棋盘状态
   score_after: number; // 本次有效移动结束后的分数
+  spawned: string;  // 有效移动结束后可能存在的新 tile
   ts: number;
 }
 
@@ -100,16 +102,20 @@ export type ClientMsg =
 
 // WS　消息（服务端　→　客户端）
 
+export type StateMsg = {
+  type: "state";
+  board: Board;
+  score: number;
+  status: RoomStatus;
+  moveCount: number;
+  direction?: Direction;
+  spawned?: SpawnedTile;
+  role?: Role;
+};
+
 export type ServerMsg =
   | { type: "room_created"; roomId: string }
-  | {
-      type: "state";
-      board: Board;
-      score: number;
-      status: RoomStatus;
-      moveCount: number;
-      role?: Role;
-    }
+  | StateMsg
   | {
       type: "chat";
       userId: string;

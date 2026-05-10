@@ -111,6 +111,13 @@
         <button id="btn-play" title="自动播放">▶</button>
         <button id="btn-next" title="下一步">→</button>
         <button id="btn-last" title="最后一步">⏭</button>
+        <button
+          id="btn-anim"
+          title="动画开关"
+          style="font-size: 11px; padding: 6px 10px"
+        >
+          动画 ON
+        </button>
       </div>
 
       <input type="range" id="slider" min="0" value="0" />
@@ -120,12 +127,31 @@
     </div>
 
     <script type="module">
+      import {
+        TileManager,
+        isAnimEnabled,
+        setAnimEnabled,
+      } from "/js/tileManager.js";
       const roomId = location.pathname.split("/").pop();
       let moves = []; // [{direction, board_after, score_after, ts}]
       let initBoard = null;
       let cursor = -1; // -1 = 初始状态
       let playTimer = null;
-      const PLAY_INTERVAL = 400; // ms
+      const PLAY_INTERVAL = 500; // ms
+
+      const tm = new TileManager(document.getElementById('grid'));
+
+      // ── 动画开关 ───────────────────────────────────────────────────────────
+      const btnAnim = document.getElementById("btn-anim");
+      function syncAnimBtn() {
+        btnAnim.textContent = isAnimEnabled() ? "动画 ON" : "动画 OFF";
+        btnAnim.style.opacity = isAnimEnabled() ? "1" : "0.5";
+      }
+      syncAnimBtn();
+      btnAnim.addEventListener("click", () => {
+        setAnimEnabled(!isAnimEnabled());
+        syncAnimBtn();
+      });
 
       // ─── 加载数据 ─────────────────────────────────────────────────────────────
       async function load() {
@@ -135,7 +161,7 @@
           return;
         }
         const data = await res.json();
-        initBoard = data.room.board;
+        initBoard = data.room.init_board;
         moves = data.moves;
 
         document.getElementById("hd-player").textContent =
@@ -155,7 +181,9 @@
       }
 
       // ─── 渲染 ─────────────────────────────────────────────────────────────────
-      function goTo(idx) {
+      async function goTo(idx) {
+        if (tm.busy) return
+        const prev = cursor
         cursor = Math.max(-1, Math.min(idx, moves.length - 1));
 
         const board = cursor < 0 ? initBoard : moves[cursor].board_after;
@@ -167,7 +195,19 @@
                 moves[cursor].direction
               ];
 
-        renderBoard(board);
+        // 仅向前单步时播放动画
+        if (cursor === prev + 1 && cursor >= 0 && isAnimEnabled()) {
+          const prevBoard = prev < 0 ? initBoard : moves[prev].board_after;
+          const m = moves[cursor];
+          await tm.animateMove(
+            prevBoard,
+            m.direction,
+            m.board_after,
+            m.spawned ?? null,
+          );
+        } else {
+          tm.setBoard(board);
+        }
         document.getElementById("score").textContent = score.toLocaleString();
         document.getElementById("step-num").textContent =
           cursor < 0 ? "初始" : cursor + 1;

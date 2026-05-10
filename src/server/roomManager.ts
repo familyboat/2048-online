@@ -7,9 +7,9 @@ import type {
   RoomSummary,
   ServerMsg,
   SpectatorInfo,
+  StateMsg,
 } from "./types.js";
 import { hasWon, initGame, isGameOver, move } from "./game.js";
-import { resolvePtr } from "node:dns";
 
 // 内存中的活跃房间
 
@@ -29,14 +29,23 @@ function broadcast(room: Room, msg: ServerMsg): void {
   }
 }
 
-function buildState(room: Room, role?: Role): ServerMsg & { type: "state" } {
+function buildState(
+  room: Room,
+  opts: {
+    role?: StateMsg["role"];
+    direction?: Direction;
+    spawned?: StateMsg["spawned"];
+  } = {},
+): StateMsg {
   return {
     type: "state",
     board: room.board,
     score: room.score,
     status: room.status,
     moveCount: room.moveCount,
-    ...(role ? { role } : {}),
+    ...(opts.role ? { role: opts.role } : {}),
+    ...(opts.direction ? { direction: opts.direction } : {}),
+    ...(opts.spawned ? { spawned: opts.spawned } : {}),
   };
 }
 
@@ -73,12 +82,13 @@ export function createRoom(params: {
   db.createRoom({
     id,
     board,
+    init_board: board,
     player_id: params.userId,
     player_name: params.nickname,
   });
 
   send(params.ws, { type: "room_created", roomId: id });
-  send(params.ws, buildState(room, "player"));
+  send(params.ws, buildState(room, { role: "player" }));
 
   return room;
 }
@@ -114,10 +124,10 @@ export function joinRoom(params: {
 
   if (isPlayer) {
     room.player.ws = ws;
-    send(ws, buildState(room, "player"));
+    send(ws, buildState(room, { role: "player" }));
   } else {
     room.spectators.set(userId, { userId, nickname, ws });
-    send(ws, buildState(room, "spectator"));
+    send(ws, buildState(room, { role: "spectator" }));
     // 推送近期聊天历史
     const history = db.getRecentMessages(roomId, 30);
     if (history.length > 0)
@@ -154,13 +164,7 @@ export function handleMove(params: {
 
   const ended = room.status !== "playing";
 
-  db.recordMove({
-    room_id: roomId,
-    direction: dir,
-    board_after: room.board,
-    score_after: room.score,
-  });
-  db.updateRoomStatus({
+  db.updateRoomState({
     id: roomId,
     status: room.status,
     score: room.score,
@@ -168,7 +172,25 @@ export function handleMove(params: {
     ...(ended ? { ended_at: Date.now() } : {}),
   });
 
-  broadcast(room, buildState(room));
+  const spawned = result.spawned
+    ? { r: result.spawned.r, c: result.spawned.c, value: result.spawned.value }
+    : undefined;
+
+  db.recordMove({
+    room_id: roomId,
+    direction: dir,
+    board_after: room.board,
+    score_after: room.score,
+    ...(spawned ? {spawned} : {})
+  });    
+
+  broadcast(
+    room,
+    buildState(room, {
+      direction: dir,
+      spawned,
+    }),
+  );
 
   if (ended)
     setTimeout(() => {
@@ -225,6 +247,11 @@ export function handleDisconnect(userId: string): void {
   }
 }
 
+// 这里的逻辑需要再斟酌一下，
+// 现在使用的不是数据库的数据
+// 对两种情形还未做细化的判断：
+//  1. 返回大厅 - 可以设置为：返回既失败
+//  2. 断开连接 - 可以向房间里的其他人广播玩家中的断连状态，并同步修改房间状态为 disconnected
 export function getActiveRoomList(): RoomSummary[] {
   return [...rooms.values()].map((r) => ({
     id: r.id,

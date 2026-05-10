@@ -145,27 +145,80 @@ button {
 }
 
 .grid {
+  position: relative;
   background: var(--grid-bg);
   border-radius: var(--radius);
   padding: 8px;
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 8px;
+  /* CSS 变量供 .tile 使用 */
+  --g: 8px;
+  --p: 9px;
+  --ts: calc((100% - 2 * var(--p) - 3 * var(--g)) / 4);
+}
+
+.cell-bg {
+  background-color: var(--tile-empty);
+  border-radius: var(--radius);
+  aspect-ratio: 1;
 }
 
 .tile {
+  position: absolute;
+  width: var(--ts);
+  height: var(--ts);
+  top: calc(var(--p) + var(--tr, 0) * (var(--ts) + var(--g)));
+  left: calc(var(--p) + var(--tc, 0) * (var(--ts) + var(--g)));
   border-radius: var(--radius);
   display: flex;
   align-items: center;
   justify-content: center;
   font-weight: 700;
+  z-index: 1;
+  /* 滑动过渡：top/left 同步，时长与 JS 中 SLIDE_MS 一致 */
   transition:
-    background 0.1s,
-    color 0.1s;
-  aspect-ratio: 1;
+    top 100ms ease-in-out,
+    left 100ms ease-in-out;
 }
+
+/* 新生成 tile：从零缩放弹出 */
+@keyframes tile-spawn-kf {
+  0% {
+    transform: scale(0);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.12);
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+.tile-spawn {
+  animation: tile-spawn-kf 80ms ease-out both;
+}
+
+/* 合并成功 tile：弹跳一下 */
+@keyframes tile-merge-kf {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.2);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+.tile-merge {
+  animation: tile-merge-kf 120ms ease-out both;
+  z-index: 2; /* 合并结果浮在最上层 */
+}
+
 .tile[data-v="0"] {
-  background: var(--tile-empty);
+  display: none; /* 空格不渲染（TileManager 不会产生，保险起见） */
 }
 .tile[data-v="2"] {
   background: var(--t2);

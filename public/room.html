@@ -119,6 +119,13 @@
       <a href="/" class="btn sm" style="background: var(--grid-bg)">← 大厅</a>
       <h1 id="hd-title">2048</h1>
       <div class="nickname-wrap">
+        <button
+          id="btn-anim"
+          class="btn sm"
+          style="background-color: var(--grid-bg); font-size: 11px"
+        >
+          动画 ON
+        </button>
         <span id="hd-name"></span>
       </div>
     </header>
@@ -187,6 +194,11 @@
 
     <script type="module">
       import { getIdentity, GameSocket } from "/js/common.js";
+      import {
+        TileManager,
+        isAnimEnabled,
+        setAnimEnabled,
+      } from "/js/tileManager.js";
 
       const identity = getIdentity();
       document.getElementById("hd-name").textContent = identity.nickname;
@@ -194,6 +206,22 @@
       const roomId = location.pathname.split("/").pop();
       let myRole = "spectator";
       let status = "playing";
+      let prevBoard = null;
+
+      // TileManager
+      const tm = new TileManager(document.getElementById("grid"));
+
+      // 动画开关
+      const btnAnim = document.getElementById("btn-anim");
+      function syncAnimBtn() {
+        btnAnim.textContent = isAnimEnabled() ? "动画 ON" : "动画 OFF";
+        btnAnim.style.opacity = isAnimEnabled() ? "1" : "0.5";
+      }
+      syncAnimBtn();
+      btnAnim.addEventListener("click", () => {
+        setAnimEnabled(!isAnimEnabled());
+        syncAnimBtn();
+      });
 
       // ── WebSocket ──────────────────────────────────────────────────────────
       const socket = new GameSocket({
@@ -201,13 +229,31 @@
           socket.send({ type: "join_room", roomId, ...identity });
         },
         on_state(msg) {
-          renderBoard(msg.board);
           document.getElementById("score").textContent =
             msg.score.toLocaleString();
           document.getElementById("moves").textContent = msg.moveCount;
           status = msg.status;
           if (msg.role) setRole(msg.role);
-          if (msg.status !== "playing") showOverlay(msg.status, msg.score);
+
+          const canAnim =
+            msg.direction !== null &&
+            isAnimEnabled() &&
+            prevBoard !== null &&
+            !tm.busy;
+          if (canAnim) {
+            tm.animateMove(
+              prevBoard,
+              msg.direction,
+              msg.board,
+              msg.spawned ?? null,
+            ).then(() => {
+              if (msg.status !== "playing") showOverlay(msg.status, msg.score);
+            });
+          } else {
+            tm.setBoard(msg.board);
+            if (msg.status !== "playing") showOverlay(msg.status, msg.score);
+          }
+          prevBoard = msg.board;
         },
         on_chat(msg) {
           appendChat(msg);
@@ -238,17 +284,6 @@
         document.title = isPlayer ? "2048 · 游戏" : "2048 · 观战";
       }
 
-      // ── 棋盘渲染 ───────────────────────────────────────────────────────────
-      function renderBoard(board) {
-        document.getElementById("grid").innerHTML = board
-          .flat()
-          .map((v) => {
-            const attr = v > 2048 ? "data-super" : `data-v="${v}"`;
-            return `<div class="tile" ${attr}>${v || ""}</div>`;
-          })
-          .join("");
-      }
-
       // ── 游戏结束遮罩 ───────────────────────────────────────────────────────
       function showOverlay(st, score) {
         document.getElementById("overlay-title").textContent =
@@ -259,7 +294,11 @@
         document.getElementById("overlay").style.display = "flex";
       }
 
-      // ── 键盘控制 ───────────────────────────────────────────────────────────
+      // 输入（动画进行中拦截）
+      function tryMove(dir) {
+        if (myRole !== "player" || status !== "playing" || tm.busy) return;
+        socket.send({ type: "move", dir });
+      }
       const KEY_DIR = {
         ArrowLeft: "left",
         ArrowRight: "right",
@@ -267,11 +306,10 @@
         ArrowDown: "down",
       };
       document.addEventListener("keydown", (e) => {
-        if (myRole !== "player" || status !== "playing") return;
         const dir = KEY_DIR[e.key];
         if (!dir) return;
         e.preventDefault();
-        socket.send({ type: "move", dir });
+        tryMove(dir);
       });
 
       // ── 触屏滑动（移动端主要操作方式） ────────────────────────────────────
@@ -286,8 +324,7 @@
       document.getElementById("grid").addEventListener(
         "touchend",
         (e) => {
-          if (!touchStart || myRole !== "player" || status !== "playing")
-            return;
+          if (!touchStart) return;
           const dx = e.changedTouches[0].clientX - touchStart.x;
           const dy = e.changedTouches[0].clientY - touchStart.y;
           touchStart = null;
@@ -300,7 +337,7 @@
               : dy > 0
                 ? "down"
                 : "up";
-          socket.send({ type: "move", dir });
+          tryMove(dir);
         },
         { passive: true },
       );

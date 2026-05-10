@@ -9,7 +9,8 @@
     "build:client": "tsc -p tsconfig.client.json",
     "build": "npm run build:server && npm run build:client",
     "start": "node dist/server/index.js",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.client.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.client.json --noEmit",
+    "test": "vitest"
   },
   "dependencies": {
     "better-sqlite3": "^12.9.0",
@@ -22,6 +23,7 @@
     "@types/node": "^25.6.0",
     "@types/ws": "^8.18.1",
     "tsx": "^4.21.0",
-    "typescript": "^6.0.3"
+    "typescript": "^6.0.3",
+    "vitest": "^4.1.5"
   }
 }

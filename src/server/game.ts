@@ -14,7 +14,7 @@ function getEmpties(board: Board): [number, number][] {
   const empties: [number, number][] = [];
   for (let r = 0; r < SIZE; r++) {
     for (let c = 0; c < SIZE; c++) {
-      if ((board[r][c] === 0)) empties.push([r, c]);
+      if (board[r][c] === 0) empties.push([r, c]);
     }
   }
   return empties;
