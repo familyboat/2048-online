@@ -82,7 +82,6 @@ export function createRoom(params: {
   db.createRoom({
     id,
     board,
-    init_board: board,
     player_id: params.userId,
     player_name: params.nickname,
   });

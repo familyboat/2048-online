@@ -44,7 +44,6 @@ export interface DbInstance {
   createRoom: (p: {
     id: string;
     board: Board;
-    init_board: Board;
     player_id: string;
     player_name: string;
   }) => void;
@@ -150,7 +149,7 @@ export function createDb(dbPath: string): DbInstance {
       insertRoom.run({
         ...p,
         board: JSON.stringify(p.board),
-        init_board: JSON.stringify(p.init_board),
+        init_board: JSON.stringify(p.board),
         created_at: Date.now(),
       });
     },
