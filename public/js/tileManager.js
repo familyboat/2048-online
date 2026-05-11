@@ -105,6 +105,13 @@ export class TileManager {
         this.records = new Map();
         this.nextId = 0;
         this._busy = false;
+        /**
+         * 代数计数器。
+         * 每次 setBoard 调用时递增。animateMove 在每个 await 后检查代数，
+         * 发现已被 setBoard 中断则立即终止，不执行后续阶段。
+         * 这是解决"幽灵 tile"的核心机制：防止中断后的动画继续向 records 写入数据。
+         */
+        this._gen = 0;
         this.buildBackground();
     }
     get busy() {
@@ -118,9 +125,9 @@ export class TileManager {
             this.grid.appendChild(bg);
         }
     }
-    // 立即渲染（初始状态、动画关闭时）
+    // ── 立即渲染 ─────────────────────────────────────────────────────────────
     setBoard(board) {
-        // 清楚所有现有 tile
+        this._gen++; // ← 通知所有进行中的动画中止
         for (const rec of this.records.values())
             rec.el.remove();
         this.records.clear();
@@ -136,59 +143,101 @@ export class TileManager {
     // 带动画的移动
     async animateMove(prevBoard, dir, nextBoard, spawned) {
         this._busy = true;
+        const gen = this._gen; // 快照当前代数，用于后续检查
+        // ── 防御层：清除幽灵 tile ─────────────────────────────────────────────
+        // 幽灵 tile = records 里存在，但 prevBoard 对应位置为空的 tile。
+        // 正常流程不应出现，但 setBoard 与动画并发时可能残留。
+        // 在构建 posMap 前先清理，保证 records 与 prevBoard 严格对应。
+        this.purgeGhosts(prevBoard);
+        // ── 阶段 1：构建 posMap，触发 CSS 滑动 ───────────────────────────────
         const slides = computeSlides(prevBoard, dir);
-        // 建立 "fromRow,fromCol" → record 的快照（避免 DOM 位置更新后错乱）
+        // 用动画开始时的位置快照构建查找表（slides 过程中 rec.row/col 会被修改）
         const posMap = new Map();
         for (const rec of this.records.values()) {
             posMap.set(`${rec.row},${rec.col}`, rec);
         }
-        // ── 阶段 1：触发 CSS 滑动 ─────────────────────────────────────────────
+        console.assert(posMap.size === slides.length, '视图中的 tile 数量应该和模型中的 slide 数量一致');
+        // 预计算合并目标位置集合（O(n)，避免 O(n²) 嵌套）
+        const victimDests = new Set(slides
+            .filter(s => s.isMergeVictim)
+            .map(s => `${s.toRow},${s.toCol}`));
         const victims = [];
         for (const slide of slides) {
             const rec = posMap.get(`${slide.fromRow},${slide.fromCol}`);
-            if (!rec)
-                continue;
+            if (!rec) {
+                throw new Error(`slide tile 应该有一对一的 rec；slide info：row - ${slide.fromRow}, col - ${slide.fromCol}`);
+            } // 理论上不应发生（purgeGhosts 后）
             rec.row = slide.toRow;
             rec.col = slide.toCol;
-            rec.el.style.setProperty("--tr", String(slide.toRow));
-            rec.el.style.setProperty("--tc", String(slide.toCol));
+            rec.el.style.setProperty('--tr', String(slide.toRow));
+            rec.el.style.setProperty('--tc', String(slide.toCol));
             if (slide.isMergeVictim) {
-                rec.el.style.zIndex = "0"; // 让被吸收的 tile 沉到底层
+                rec.el.style.zIndex = '0';
                 victims.push(rec);
             }
         }
-        await delay(SLIDE_MS + 16); // 等滑动完成（+16ms 留给浏览器一帧）
-        // ── 阶段 2：处理合并 ──────────────────────────────────────────────────
-        // 移除 victim tiles
+        await delay(SLIDE_MS + 16);
+        // ── 代数检查：若 setBoard 在滑动期间被调用，则中止 ───────────────────
+        if (this._gen !== gen) {
+            this._busy = false;
+            return;
+        }
+        // ── 阶段 2：处理合并 ─────────────────────────────────────────────────
         for (const rec of victims) {
             rec.el.remove();
             this.records.delete(rec.id);
         }
-        // 更新合并后的 tile 值并播放 pop 动画
-        const mergeDestSet = new Set(slides
-            .filter((s) => !s.isMergeVictim &&
-            slides.some((s2) => s2.isMergeVictim &&
-                s2.toRow === s.toRow &&
-                s2.toCol === s.toCol))
-            .map((s) => `${s.toRow},${s.toCol}`));
         for (const rec of this.records.values()) {
             const key = `${rec.row},${rec.col}`;
-            if (mergeDestSet.has(key)) {
+            if (victimDests.has(key)) {
                 const newVal = nextBoard[rec.row][rec.col];
                 this.updateValue(rec.el, newVal);
                 this.popAnim(rec.el);
             }
         }
-        // ── 阶段 3：生成新 tile ────────────────────────────────────────────────
+        // ── 阶段 3：生成新 tile ───────────────────────────────────────────────
         if (spawned) {
             const el = this.spawnEl(this.nextId++, spawned.value, spawned.r, spawned.c);
-            el.classList.add("tile-spawn");
-            el.addEventListener("animationend", () => el.classList.remove("tile-spawn"), { once: true });
+            el.classList.add('tile-spawn');
+            el.addEventListener('animationend', () => el.classList.remove('tile-spawn'), { once: true });
         }
         await delay(SPAWN_MS + 16);
+        // ── 代数检查：若 setBoard 在 spawn 期间被调用，则中止 ────────────────
+        if (this._gen !== gen) {
+            this._busy = false;
+            return;
+        }
         this._busy = false;
     }
     // 内部工具
+    /**
+     * 清除 records 中与 prevBoard 不一致的幽灵 tile：
+     *   - prevBoard 对应位置为 0（空）→ 该 tile 不应存在，移除
+     *   - 同一坐标出现多个 record（posMap 会丢弃其中一个）→ 保留值匹配的，移除其余
+     */
+    purgeGhosts(prevBoard) {
+        // Pass 1：移除坐标超出棋盘范围或该位置在 prevBoard 中为空的 tile
+        for (const [id, rec] of this.records.entries()) {
+            const boardVal = prevBoard[rec.row][rec.col] ?? 0;
+            if (boardVal === 0) {
+                rec.el.remove();
+                this.records.delete(id);
+            }
+        }
+        // Pass 2：检测同一坐标的重复 record（只保留最后一个，移除其他）
+        const seen = new Map(); // "row,col" → id
+        for (const [id, rec] of this.records.entries()) {
+            const key = `${rec.row},${rec.col}`;
+            if (seen.has(key)) {
+                // 当前 id 重复——移除较早插入的那个
+                const prevId = seen.get(key);
+                const prevRec = this.records.get(prevId);
+                prevRec.el.remove();
+                this.records.delete(prevId);
+            }
+            seen.set(key, id);
+        }
+    }
     spawnEl(id, value, row, col) {
         const el = document.createElement("div");
         el.className = "tile";
