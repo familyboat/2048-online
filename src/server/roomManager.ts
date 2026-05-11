@@ -1,4 +1,3 @@
-import type { WebSocket } from "ws";
 import * as db from "./db.js";
 import type {
   Direction,

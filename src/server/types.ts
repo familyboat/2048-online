@@ -1,5 +1,3 @@
-import type { WebSocket } from "ws";
-
 // 游戏核心
 
 export type Board = number[][];
