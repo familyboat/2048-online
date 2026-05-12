@@ -35,6 +35,7 @@ function buildState(
     role?: StateMsg["role"];
     direction?: Direction;
     spawned?: StateMsg["spawned"];
+    moved?: StateMsg["moved"]
   } = {},
 ): StateMsg {
   return {
@@ -46,6 +47,7 @@ function buildState(
     ...(opts.role ? { role: opts.role } : {}),
     ...(opts.direction ? { direction: opts.direction } : {}),
     ...(opts.spawned ? { spawned: opts.spawned } : {}),
+    ...(opts.moved === undefined  ? {} : {moved: opts.moved})
   };
 }
 
@@ -152,7 +154,10 @@ export function handleMove(params: {
   if (room.status !== "playing") return;
 
   const result = move(room.board, dir);
-  if (!result.moved) return;
+  if (!result.moved) {
+    send(room.player.ws, buildState(room, {moved: false}))
+    return
+  };
 
   room.board = result.board;
   room.score += result.score;
@@ -188,6 +193,7 @@ export function handleMove(params: {
     buildState(room, {
       direction: dir,
       spawned,
+      moved: true
     }),
   );
 

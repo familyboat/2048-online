@@ -1,4 +1,4 @@
-import Database from "better-sqlite3";
+import {DatabaseSync} from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { join, dirname } from "node:path";
 import { mkdirSync } from "node:fs";
@@ -78,68 +78,41 @@ export interface DbInstance {
 }
 
 export function createDb(dbPath: string): DbInstance {
-  const db = new Database(dbPath);
-  db.pragma("journal_mode = WAL");
-  db.pragma("foreign_keys = ON");
+  const db = new DatabaseSync(dbPath);
+  db.exec('PRAGMA journal_mode = WAL')
+  db.exec('PRAGMA foreign_keys = ON')
   db.exec(SCHEMA);
 
-  const insertRoom = db.prepare<{
-    id: string;
-    board: string;
-    init_board: string;
-    player_id: string;
-    player_name: string;
-    created_at: number;
-  }>(
+  const insertRoom = db.prepare(
     `INSERT INTO rooms (id, status, score, board, init_board, player_id, player_name, created_at)
      VALUES (@id, 'playing', 0, @board, @init_board, @player_id, @player_name, @created_at)`,
   );
-  const updateRoom = db.prepare<{
-    id: string;
-    status: RoomStatus;
-    score: number;
-    board: string;
-    ended_at: number | null;
-  }>(
+  const updateRoom = db.prepare(
     `UPDATE rooms SET status=@status, score=@score, board=@board, ended_at=@ended_at WHERE id=@id`,
   );
-  const selectRoom = db.prepare<[string], RoomRow>(
+  const selectRoom = db.prepare(
     `SELECT * FROM rooms WHERE id=?`,
   );
-  const selectRooms = db.prepare<[number], Omit<RoomRow, "board">>(
+  const selectRooms = db.prepare(
     `SELECT id, status, score, player_id, player_name, created_at, ended_at
      FROM rooms ORDER BY created_at DESC LIMIT ?`,
   );
-  const selectActive = db.prepare<[], Omit<RoomRow, "board">>(
+  const selectActive = db.prepare(
     `SELECT id, status, score, player_id, player_name, created_at, ended_at
      FROM rooms WHERE status='playing' ORDER BY created_at DESC`,
   );
-  const insertMove = db.prepare<{
-    room_id: string;
-    direction: Direction;
-    board_after: string;
-    score_after: number;
-    ts: number;
-    spawned: string | null
-  }>(
+  const insertMove = db.prepare(
     `INSERT INTO moves (room_id, direction, board_after, score_after, ts, spawned)
      VALUES (@room_id, @direction, @board_after, @score_after, @ts, @spawned)`,
   );
-  const selectMoves = db.prepare<[string], MoveRow>(
+  const selectMoves = db.prepare(
     `SELECT id, direction, board_after, score_after, ts, spawned FROM moves WHERE room_id=? ORDER BY id ASC`,
   );
-  const insertMsg = db.prepare<{
-    room_id: string;
-    user_id: string;
-    nickname: string;
-    role: string;
-    text: string;
-    ts: number;
-  }>(
+  const insertMsg = db.prepare(
     `INSERT INTO messages (room_id, user_id, nickname, role, text, ts)
      VALUES (@room_id, @user_id, @nickname, @role, @text, @ts)`,
   );
-  const selectMsgs = db.prepare<[string, number], MessageRow>(
+  const selectMsgs = db.prepare(
     `SELECT id, user_id, nickname, role, text, ts
      FROM messages WHERE room_id=? ORDER BY id DESC LIMIT ?`,
   );
@@ -163,15 +136,15 @@ export function createDb(dbPath: string): DbInstance {
       });
     },
     getRoom(id) {
-      const row = selectRoom.get(id);
+      const row = selectRoom.get(id) as unknown as RoomRow;
       if (!row) return null;
       return { ...row, board: JSON.parse(row.board), init_board: JSON.parse(row.init_board) };
     },
     listRooms(limit = 50) {
-      return selectRooms.all(limit);
+      return selectRooms.all(limit) as unknown as RoomRow[];
     },
     listActiveRooms() {
-      return selectActive.all();
+      return selectActive.all() as unknown as RoomRow[];
     },
     recordMove(p) {
       insertMove.run({
@@ -184,7 +157,7 @@ export function createDb(dbPath: string): DbInstance {
       });
     },
     getMoves(room_id) {
-      return selectMoves.all(room_id).map((m) => ({
+      return (selectMoves.all(room_id) as unknown as MoveRow[]).map((m) => ({
         ...m,
         board_after: JSON.parse(m.board_after) as Board,
         spawned: JSON.parse(m.spawned ?? null)
@@ -194,7 +167,7 @@ export function createDb(dbPath: string): DbInstance {
       insertMsg.run({ ...p, ts: Date.now() });
     },
     getRecentMessages(room_id, limit = 50) {
-      return selectMsgs.all(room_id, limit).reverse();
+      return selectMsgs.all(room_id, limit).reverse() as unknown as MessageRow[];
     },
   };
 }

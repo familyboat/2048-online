@@ -223,6 +223,8 @@
         syncAnimBtn();
       });
 
+      let pingpong = 'ping' 
+
       // ── WebSocket ──────────────────────────────────────────────────────────
       const socket = new GameSocket({
         onOpen() {
@@ -235,6 +237,10 @@
           status = msg.status;
           if (msg.role) setRole(msg.role);
 
+          if (msg.moved === false) {
+            pingpong = 'ping'
+            return
+          }
           const canAnim =
             msg.direction !== null &&
             isAnimEnabled() &&
@@ -247,9 +253,11 @@
               msg.board,
               msg.spawned ?? null,
             ).then(() => {
+              pingpong = 'ping'
               if (msg.status !== "playing") showOverlay(msg.status, msg.score);
             });
           } else {
+            pingpong = 'ping'
             tm.setBoard(msg.board);
             if (msg.status !== "playing") showOverlay(msg.status, msg.score);
           }
@@ -296,7 +304,8 @@
 
       // 输入（动画进行中拦截）
       function tryMove(dir) {
-        if (myRole !== "player" || status !== "playing" || tm.busy) return;
+        if (myRole !== "player" || status !== "playing" || tm.busy || pingpong === 'pong') return;
+        pingpong = 'pong'
         socket.send({ type: "move", dir });
       }
       const KEY_DIR = {
