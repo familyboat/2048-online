@@ -109,7 +109,7 @@ export type StateMsg = {
   direction?: Direction;
   spawned?: SpawnedTile;
   role?: Role;
-  moved: boolean
+  moved?: boolean
 };
 
 export type ServerMsg =
